@@ -2,6 +2,7 @@ package binance
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -149,6 +150,61 @@ func TestPrepareStreamRoutesWebSocketByAssetType(t *testing.T) {
 		}
 		if resp.WebSocketURL != tc.wantWS {
 			t.Errorf("assetType %q: WebSocketURL = %q, want %q", tc.assetType, resp.WebSocketURL, tc.wantWS)
+		}
+	}
+}
+
+// TestHandleStreamMessageDeliversOnlyTheStreamsOwnKline pins the stream
+// subject: a stream answers with its own klines only. A SOLUSDC 1m kline
+// reached the ETHUSDT 1h stream on 2026-12-19 and a chart plotted SOL's bars
+// as ETH's.
+func TestHandleStreamMessageDeliversOnlyTheStreamsOwnKline(t *testing.T) {
+	c := NewClientWithDoer(nil, "https://api.binance.com")
+	ethHourly := map[string]any{"symbol": "ETHUSDT", "timeframe": "1h", "assetType": "spot"}
+
+	kline := func(symbol, interval string) []byte {
+		return []byte(fmt.Sprintf(`{"e":"kline","E":1797723500000,"s":"%s","k":{"t":1797723480000,"T":1797723539999,"s":"%s","i":"%s","o":"1516.00","c":"1516.10","h":"1516.20","l":"1515.90","v":"12.3","x":false}}`, symbol, symbol, interval))
+	}
+
+	handle := func(subject map[string]any, message []byte) plugin.StreamMessageResponse {
+		t.Helper()
+
+		resp, err := c.HandleStreamMessage(plugin.StreamMessageRequest{
+			StreamID:      "binance_ohlcv_ETHUSDT_1h",
+			Message:       message,
+			MessageType:   "data",
+			StreamContext: subject,
+		})
+		if err != nil {
+			t.Fatalf("HandleStreamMessage: %v", err)
+		}
+
+		return resp
+	}
+
+	resp := handle(ethHourly, kline("ETHUSDT", "1h"))
+
+	record, ok := resp.Data.(tt.OHLCVRecord)
+	if resp.Action != "data" || !ok {
+		t.Fatalf("the stream's own kline answered action %q with %T, want data with a trading.OHLCVRecord", resp.Action, resp.Data)
+	}
+	if record.OpenTime != 1797723480 || record.Open != "1516.00" || record.Close != "1516.10" || record.IsClosed {
+		t.Fatalf("wrong record for the stream's own kline: %+v", record)
+	}
+
+	foreign := []struct {
+		name    string
+		subject map[string]any
+		message []byte
+	}{
+		{"another symbol", ethHourly, kline("SOLUSDC", "1h")},
+		{"another interval", ethHourly, kline("ETHUSDT", "15m")},
+		{"no stream subject", nil, kline("ETHUSDT", "1h")},
+	}
+
+	for _, tc := range foreign {
+		if resp := handle(tc.subject, tc.message); resp.Action != "ignore" || resp.Data != nil {
+			t.Errorf("%s: answered action %q with %v, want ignore", tc.name, resp.Action, resp.Data)
 		}
 	}
 }

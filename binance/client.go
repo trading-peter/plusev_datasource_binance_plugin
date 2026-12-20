@@ -396,6 +396,19 @@ func (c *Client) HandleStreamMessage(msg plugin.StreamMessageRequest) (plugin.St
 		return plugin.IgnoreResponse(), nil
 	}
 
+	// Only the kline this stream subscribed for. The stream's subject is the
+	// authority: a kline of another symbol or interval is never this stream's,
+	// and a stream without a subject delivers nothing.
+	symbol, _ := msg.StreamContext["symbol"].(string)
+	timeframe, _ := msg.StreamContext["timeframe"].(string)
+
+	eventSymbol := utils.GetValue("s", env, "")
+	interval := utils.GetValue("i", kline, "")
+
+	if !strings.EqualFold(eventSymbol, c.toBinanceSymbol(symbol)) || interval != c.toBinanceInterval(strings.TrimSpace(timeframe)) {
+		return plugin.IgnoreResponse(), nil
+	}
+
 	openTime := utils.ExtractTime("t", kline).UTC().Unix()
 	open := utils.GetValue("o", kline, "0")
 	high := utils.GetValue("h", kline, "0")
