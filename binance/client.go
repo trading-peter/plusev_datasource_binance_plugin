@@ -437,17 +437,27 @@ func (c *Client) HandleConnectionEvent(event plugin.StreamConnectionEvent) (plug
 	return plugin.DefaultConnectionEventHandler(event), nil
 }
 
+// binanceIntervals maps PlusEV timeframes to Binance's exact interval
+// strings (spot & USDM futures, REST and WS). Both spellings are accepted:
+// the wire form carries tt.TimeUnit's uppercase "1D"/"3D"/"1W" (what
+// GetTimeframes vouches and what the host sends), while lowercase
+// "1d"/"3d"/"1w" also worked historically — accepting both keeps either
+// side of the wire convertible. Vouch = serve: everything GetTimeframes
+// lists must map to a real Binance interval (pinned by
+// timeframe_convert_test.go).
+var binanceIntervals = map[string]string{
+	"1m": "1m", "3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m",
+	"1h": "1h", "2h": "2h", "4h": "4h", "6h": "6h", "8h": "8h", "12h": "12h",
+	"1d": "1d", "1D": "1d",
+	"3d": "3d", "3D": "3d",
+	"1w": "1w", "1W": "1w",
+	"1M": "1M",
+}
+
 // Helper to convert PlusEV timeframe to Binance interval
 func (c *Client) toBinanceInterval(tf string) string {
-	supported := map[string]bool{
-		"1m": true, "3m": true, "5m": true, "15m": true, "30m": true,
-		"1h": true, "2h": true, "4h": true, "6h": true, "8h": true, "12h": true,
-		"1d": true, "3d": true,
-		"1w": true,
-		"1M": true,
-	}
-	if supported[tf] {
-		return tf
+	if interval, ok := binanceIntervals[tf]; ok {
+		return interval
 	}
 	return ""
 }
